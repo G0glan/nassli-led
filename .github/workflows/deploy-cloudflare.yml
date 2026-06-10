@@ -1,0 +1,53 @@
+name: Deploy to Cloudflare Pages
+
+# Builds the app and deploys the generated static client bundle
+# (dist/client) directly to Cloudflare Pages. This bypasses Cloudflare's
+# Git-connected Vite auto-integration, which fails on this project
+# because vite.config.ts uses @lovable.dev/vite-tanstack-config and
+# has no literal `plugins: []` array for Cloudflare's codemod to edit.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build
+        run: bun run build
+        env:
+          # Public client env vars must be present at build time so Vite can
+          # inline them. Add any VITE_* values your app needs as repo secrets.
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+
+      - name: Inspect build output
+        run: |
+          echo "=== dist ==="
+          ls -la dist || echo "no dist/"
+          echo "=== dist/client ==="
+          ls -la dist/client || echo "no dist/client/"
+
+      - name: Deploy to Cloudflare Pages
+        run: |
+          PROJECT_NAME="${CLOUDFLARE_PAGES_PROJECT_NAME:-${GITHUB_REPOSITORY#*/}}"
+          # Create the Pages project if it doesn't exist yet (idempotent: ignore "already exists" errors).
+          bunx wrangler@4 pages project create "$PROJECT_NAME" --production-branch "${GITHUB_REF_NAME:-main}" || true
+          bunx wrangler@4 pages deploy dist/client --project-name "$PROJECT_NAME" --branch "$GITHUB_REF_NAME" --commit-dirty=true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_PAGES_PROJECT_NAME: ${{ vars.CLOUDFLARE_PAGES_PROJECT_NAME }}
